@@ -77,8 +77,13 @@ case "$CMD" in
     echo "mount point:   $p"
     if mountpoint -q "$p" 2>/dev/null; then
       echo "status:        mounted"
+      minfo="$(grep -F "$p" /proc/mounts 2>/dev/null | head -1 || true)"
+      [[ -n "$minfo" ]] && echo "mount info:    $minfo"
+      echo "directory:     $(ls -ld "$p" 2>&1)"
+      echo "access test:   $(ls "$p" >/dev/null 2>&1 && echo 'OK (readable)' || echo 'FAILED (not readable)')"
     elif [[ -e "$p" ]]; then
       echo "status:        not mounted (directory exists)"
+      echo "directory:     $(ls -ld "$p" 2>&1)"
     else
       echo "status:        not mounted (no directory)"
     fi
