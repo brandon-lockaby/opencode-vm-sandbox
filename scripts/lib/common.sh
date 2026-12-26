@@ -298,8 +298,8 @@ vm_mount() {
     -o StrictHostKeyChecking=accept-new
     -o reconnect
     -o ServerAliveInterval=15
-    -o "uid=$_VM_UID"
-    -o "gid=$_VM_GID"
+    # uid/gid omitted: sshfs defaults to the mounting user, which avoids
+    # stale-group-context bugs (e.g. sg libvirt leaking gid 978).
   )
   if [[ -n "$sftp" ]]; then
     opts+=(-o "sftp_server=/usr/bin/sudo -n $sftp")
