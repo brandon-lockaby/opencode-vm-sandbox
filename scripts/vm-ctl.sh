@@ -85,7 +85,7 @@ case "$CMD" in
       echo "status:        not mounted (directory exists)"
       echo "directory:     $(ls -ld "$p" 2>&1)"
     else
-      echo "status:        not mounted (no directory)"
+      echo "status:        not mounted (directory will be created on next mount)"
     fi
     ;;
   pause)

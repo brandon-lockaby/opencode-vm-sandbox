@@ -314,15 +314,12 @@ main_menu() {
               ;;
             mount)
               run "Mount VM FS" "$SCRIPTS/vm-ctl.sh" mount
-              pause
               ;;
             unmount)
               run "Unmount VM FS" "$SCRIPTS/vm-ctl.sh" unmount
-              pause
               ;;
             status)
               run "Mount status" "$SCRIPTS/vm-ctl.sh" mount-status
-              pause
               ;;
             back) break ;;
           esac
