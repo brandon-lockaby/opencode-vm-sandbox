@@ -307,7 +307,24 @@ vm_mount() {
     opts+=(-o "sftp_server=/usr/bin/sudo -n $sftp")
   fi
   step "mount" "mounting VM root FS at $path"
-  if sshfs "agent@$ip:/" "$path" "${opts[@]}" 2>&1; then
+  # Run sshfs under the user's real primary group. When the UI or scripts
+  # are launched via `sg libvirt -c` (stale group workaround), the process's
+  # primary group becomes libvirt (978), which leaks into the FUSE mount's
+  # group_id. Wrapping in `sg` to the user's group fixes this.
+  local sshfs_cmd
+  printf -v sshfs_cmd 'sshfs %q %q' "agent@$ip:/" "$path"
+  local o
+  for o in "${opts[@]}"; do
+    printf -v sshfs_cmd '%s %q' "$sshfs_cmd" "$o"
+  done
+  if [[ -n "$sftp" ]]; then
+    printf -v sshfs_cmd '%s %q %q' "$sshfs_cmd" "-o" "sftp_server=/usr/bin/sudo -n $sftp"
+  fi
+  # Always run sshfs under the user's real primary group via `sg`. This
+  # ensures the FUSE mount's group_id matches the user even when the script
+  # is launched under `sg libvirt -c` (stale group workaround), which would
+  # otherwise make group_id=978 (libvirt) and break access.
+  if sg "$_VM_USER" -c "$sshfs_cmd" 2>&1; then
     ok "mounted at $path"
   else
     rmdir "$path" 2>/dev/null || true
