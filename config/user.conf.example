@@ -1,0 +1,6 @@
+# Copy to config/user.conf to override defaults. This file is gitignored.
+# Example:
+# VM_RAM_MIB=8192
+# VM_DISK_GIB=64
+# GUEST_SOURCE="cloud"
+# GUEST_DISTRO="debian-13"

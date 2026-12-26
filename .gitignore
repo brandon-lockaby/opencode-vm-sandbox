@@ -1,0 +1,9 @@
+# Local state (never commit)
+config/user.conf
+state/
+*.qcow2
+*.iso
+*.img
+*.pid
+id_ed25519
+id_ed25519.pub
