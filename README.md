@@ -110,6 +110,13 @@ session.qcow2    <- writable overlay used by the running VM
 | M4 | `ro:<dir>` / `rw-scratch` hotplug mounts; `drop` / allowlisted host command broker |
 | M5 | USB/Bluetooth passthrough toggles, complete switchboard UI |
 
+## Troubleshooting
+
+- `virsh: failed to connect to hypervisor`: log out/in after `usermod -aG kvm,libvirt`, or run `newgrp libvirt`; verify `systemctl is-active libvirtd`.
+- Guest never gets an IP: check `virsh domifaddr opencode-sandbox` and `virsh console opencode-sandbox`; ensure `qemu-guest-agent` installed (cloud-init does this).
+- AppArmor denies disk access from `/home`: either allow the path in `/etc/apparmor.d/local/usr.lib.libvirt.virt-aa-helper`, or set `VM_STATE_DIR=/var/lib/libvirt/images/opencode-vm-sandbox` in `config/user.conf` and re-run as root/libvirt group.
+- Pairing link fails: confirm the tunnel is alive (`scripts/pair.sh` keeps it open until Ctrl+C) and that `opencode service status` works inside the guest.
+
 ## Tests
 
 ```bash
