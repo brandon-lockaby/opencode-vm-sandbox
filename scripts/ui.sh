@@ -5,8 +5,55 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 ROOT="$(repo_root)"
 SCRIPTS="$ROOT/scripts"
+load_config
 USE_WHIPT=0
 have whiptail && [[ -t 0 && -t 1 ]] && USE_WHIPT=1
+
+# Size whiptail boxes to the terminal, up to a comfortable 100x24
+term_size="$(stty size 2>/dev/null || true)"
+term_rows="${term_size%% *}"; term_cols="${term_size##* }"
+term_rows="${term_rows:-${LINES:-24}}"; term_cols="${term_cols:-${COLUMNS:-80}}"
+WT_W=$(( term_cols - 4 > 100 ? 100 : term_cols - 4 ))
+WT_H=$(( term_rows - 2 > 24 ? 24 : term_rows - 2 ))
+(( WT_W >= 60 )) || WT_W=60
+(( WT_H >= 12 )) || WT_H=12
+
+apply_theme() {
+  case "${UI_THEME:-ocean}" in
+    ocean)
+      NEWT_COLORS='root=,blue window=white,blue border=cyan,blue title=black,cyan text=white,blue listbox=white,blue actsellistbox=black,white button=black,cyan entry=black,white checkbox=white,blue radiobox=white,blue scrollbar=cyan,blue'
+      ;;
+    matrix)
+      NEWT_COLORS='root=,black window=green,black border=brightgreen,black title=black,green text=green,black listbox=green,black actsellistbox=black,green button=black,green entry=green,black checkbox=green,black radiobox=green,black scrollbar=brightgreen,black'
+      ;;
+    slate)
+      NEWT_COLORS='root=,black window=white,blue border=yellow,blue title=black,yellow text=white,blue listbox=white,blue actsellistbox=black,white button=black,yellow entry=black,white checkbox=white,blue radiobox=white,blue scrollbar=yellow,blue'
+      ;;
+    rose)
+      NEWT_COLORS='root=,magenta window=white,magenta border=cyan,magenta title=black,cyan text=white,magenta listbox=white,magenta actsellistbox=black,cyan button=black,cyan entry=black,white checkbox=white,magenta radiobox=white,magenta scrollbar=cyan,magenta'
+      ;;
+    classic|'')
+      unset NEWT_COLORS
+      ;;
+    *)
+      warn "unknown UI_THEME '$UI_THEME' (using ocean)"
+      UI_THEME=ocean
+      apply_theme
+      return
+      ;;
+  esac
+  export NEWT_COLORS
+}
+apply_theme
+
+set_user_conf_key() {
+  local key="$1" val="$2" conf="$ROOT/config/user.conf" tmp
+  touch "$conf"; chmod 600 "$conf"
+  tmp="$(mktemp)"
+  grep -v "^${key}=" "$conf" > "$tmp" || true
+  printf '%s="%s"\n' "$key" "$val" >> "$tmp"
+  mv "$tmp" "$conf"
+}
 
 pause() {
   if [[ -t 0 ]]; then
@@ -29,7 +76,8 @@ menu() {
     shift 2
   done
   if (( USE_WHIPT )); then
-    whiptail --title "$title" --menu "$text" "$height" 74 $((height - 8)) "${arr[@]}" 3>&1 1>&2 2>&3 || return 1
+    local h=$(( height < WT_H ? height : WT_H ))
+    whiptail --title "$title" --menu "$text" "$h" "$WT_W" $((h - 8)) "${arr[@]}" 3>&1 1>&2 2>&3 || return 1
   else
     printf '\n%s — %s\n' "$title" "$text" >&2
     read -rp 'Choose: ' n || return 1
@@ -42,7 +90,8 @@ menu() {
 confirm() {
   local title="$1" text="$2"
   if (( USE_WHIPT )); then
-    whiptail --title "$title" --yesno "$text" 12 74 3>&1 1>&2 2>&3
+    local h=$(( 12 < WT_H ? 12 : WT_H ))
+    whiptail --title "$title" --yesno "$text" "$h" "$WT_W" 3>&1 1>&2 2>&3
   else
     printf '\n%s — %s [y/N]: ' "$title" "$text" >&2
     read -r ans || return 1
@@ -53,7 +102,8 @@ confirm() {
 input() {
   local title="$1" text="$2" default="${3:-}"
   if (( USE_WHIPT )); then
-    whiptail --title "$title" --inputbox "$text" 9 74 "$default" 3>&1 1>&2 2>&3 || return 1
+    local h=$(( 9 < WT_H ? 9 : WT_H ))
+    whiptail --title "$title" --inputbox "$text" "$h" "$WT_W" "$default" 3>&1 1>&2 2>&3 || return 1
   else
     printf '\n%s — %s [%s]: ' "$title" "$text" "$default" >&2
     read -r ans || return 1
@@ -80,7 +130,7 @@ main_menu() {
   local choice
   while true; do
     choice="$(menu "OpenCode VM Sandbox" \
-      "Host-controlled KVM sandbox — choose an action" 21 \
+      "Host-controlled KVM sandbox — choose an action" 22 \
       "setup"     "Initial host setup (packages, groups, state dir; migrates old images)" \
       "configure" "Configure VM options (RAM, disk, guest source)" \
       "image"     "Prepare guest image (auto/cloud/iso/image)" \
@@ -89,6 +139,7 @@ main_menu() {
       "lifecycle" "VM lifecycle (run, pause, reset, console, ssh)" \
       "manage"    "Manage VMs (list, clone, snapshots, delete)" \
       "doctor"    "Doctor / diagnostics" \
+      "theme"     "Color theme (currently: ${UI_THEME:-ocean})" \
       "config"    "Show current configuration" \
       "quit"      "Quit")" || return 0
     case "$choice" in
@@ -211,6 +262,19 @@ main_menu() {
         ;;
       doctor)
         run "Doctor" "$SCRIPTS/doctor.sh"
+        ;;
+      theme)
+        choice="$(menu "Color theme" "Pick a menu color theme (saved to config/user.conf)" 15 \
+          "ocean"   "Ocean — blue with cyan highlights (default)" \
+          "matrix"  "Matrix — green on black" \
+          "slate"   "Slate — blue with amber accents" \
+          "rose"    "Rose — magenta with cyan accents" \
+          "classic" "Classic — original whiptail colors")" || continue
+        UI_THEME="$choice"
+        set_user_conf_key UI_THEME "$choice"
+        apply_theme
+        ok "theme set to '$choice'"
+        pause
         ;;
       config)
         clear 2>/dev/null || true
