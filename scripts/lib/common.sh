@@ -228,11 +228,13 @@ apparmor_blocks_run_media() {
   return 0
 }
 
-# Capture the real user's uid/gid at load time, before any libvirt/sg context
-# can change them. Used by vm_mount so files always appear owned by the user.
-export _VM_UID="$(id -u)"
-export _VM_GID="$(id -g)"
-export _VM_USER="${USER:-$(id -un)}"
+# Capture the real user's uid/gid from /etc/passwd (not `id`, which can be
+# affected by `sg libvirt` changing the primary group). Used by vm_mount so
+# files always appear owned by the user, not by the libvirt group.
+_VM_USER="${USER:-$(id -un)}"
+export _VM_UID="$(id -u "$_VM_USER")"
+export _VM_GID="$(getent passwd "$_VM_USER" | cut -d: -f4)"
+export _VM_USER
 
 mount_base_auto() {
   local user="$_VM_USER"
@@ -298,8 +300,8 @@ vm_mount() {
     -o StrictHostKeyChecking=accept-new
     -o reconnect
     -o ServerAliveInterval=15
-    # uid/gid omitted: sshfs defaults to the mounting user, which avoids
-    # stale-group-context bugs (e.g. sg libvirt leaking gid 978).
+    -o "uid=$_VM_UID"
+    -o "gid=$_VM_GID"
   )
   if [[ -n "$sftp" ]]; then
     opts+=(-o "sftp_server=/usr/bin/sudo -n $sftp")
