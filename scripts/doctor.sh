@@ -47,6 +47,7 @@ if have virsh; then
     printf 'domain:          %s\n' "$(vm_state)"
     ip="$(vm_ip 2>/dev/null || echo '-')"
     printf 'guest IP:        %s\n' "$ip"
+printf 'nested virt:     %s\n' "$([[ ${NESTED_VIRT:-0} == 1 ]] && echo 'ON (exposes /dev/kvm to guest)' || echo 'off (safer default)')"
   else
     echo 'NOT reachable'
   fi

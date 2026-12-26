@@ -25,7 +25,18 @@ write_domain_xml() {
     <acpi/>
     <apic/>
   </features>
-  <cpu mode='host-model'/>
+EOF
+  if [[ "${NESTED_VIRT:-0}" == "1" ]]; then
+    echo "  <cpu mode='host-model'/>"
+  else
+    cat <<'EOF'
+  <cpu mode='host-model'>
+    <feature policy='disable' name='svm'/>
+    <feature policy='disable' name='vmx'/>
+  </cpu>
+EOF
+  fi
+  cat <<EOF
   <clock offset='utc'/>
   <on_poweroff>destroy</on_poweroff>
   <on_reboot>restart</on_reboot>

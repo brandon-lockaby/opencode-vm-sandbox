@@ -80,6 +80,7 @@ Key settings in `config/defaults.conf`:
 | `OPENCODE_VERSION` / `OPENCODE_URL` / `OPENCODE_SHA256` | Pinned binary + verification hash |
 | `VM_PAIR_PORT` | Preferred local port for the pairing tunnel (default `49375`; auto-increments if busy) |
 | `PAIR_HOSTNAME` | Hostname in phone/LAN links (blank = `<hostname>.local` via mDNS, else LAN IP; e.g. `myhost.local`) |
+| `NESTED_VIRT` | Expose `/dev/kvm` + svm/vmx to the guest (0 = off/safer default, 1 = on). Requires redefine + reboot. |
 
 ### Manual ISO installs
 

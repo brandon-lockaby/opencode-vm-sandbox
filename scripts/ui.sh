@@ -140,6 +140,7 @@ main_menu() {
       "lifecycle" "VM lifecycle (run, pause, reset, console, ssh)" \
       "manage"    "Manage VMs (list, clone, snapshots, delete)" \
       "doctor"    "Doctor / diagnostics" \
+      "nested"    "Nested virtualization (currently: $([[ ${NESTED_VIRT:-0} == 1 ]] && echo on || echo off))" \
       "mount"     "VM filesystem mount (currently: $([[ ${MOUNT_ENABLED:-1} == 1 ]] && echo on || echo off))" \
       "theme"     "Color theme (currently: ${UI_THEME:-ocean})" \
       "config"    "Show current configuration" \
@@ -266,6 +267,33 @@ main_menu() {
         ;;
       doctor)
         run "Doctor" "$SCRIPTS/doctor.sh"
+        ;;
+      nested)
+        if [[ "${NESTED_VIRT:-0}" == 1 ]]; then
+          newval=0; label="off"
+        else
+          newval=1; label="on"
+        fi
+        if confirm "Nested virtualization" "Turn nested virtualization $label?\n\nThis exposes /dev/kvm + svm/vmx to the guest. Increases attack surface. Requires redefining the domain and rebooting the VM."; then
+          set_user_conf_key NESTED_VIRT "$newval"
+          NESTED_VIRT="$newval"
+          ok "nested virt set to $label"
+          if confirm "Apply now?" "Redefine the domain XML and reboot the VM now? (VM must be shut off first, or it will be shut down.)"; then
+            if [[ "$(vsh virsh domstate "$VM_NAME" 2>/dev/null | tail -1 | tr -d ' ')" != "shut off" ]]; then
+              run "Shutdown VM" "$SCRIPTS/vm-ctl.sh" shutdown
+              # wait briefly
+              for i in $(seq 1 30); do
+                [[ "$(vsh virsh domstate "$VM_NAME" 2>/dev/null | tail -1 | tr -d ' ')" == "shutoff" || "$(vsh virsh domstate "$VM_NAME" 2>/dev/null | tail -1 | tr -d ' ')" == "shut off" ]] && break
+                sleep 2
+              done
+            fi
+            run "Redefine domain" "$SCRIPTS/vm-ctl.sh" redefine
+            run "Start VM" "$SCRIPTS/vm-ctl.sh" start
+          else
+            warn "Config saved. Run 'scripts/vm-ctl.sh redefine' (shut off) then start to apply."
+          fi
+        fi
+        pause
         ;;
       mount)
         while true; do

@@ -172,6 +172,19 @@ case "$CMD" in
     ok "cloned '$NEW' from $FROM (shut off)"
     (( DO_START )) && vsh virsh start "$NEW"
     ;;
+  redefine)
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    [[ "$(dom_state "$TARGET")" == "shut off" ]] || die "domain '$TARGET' must be shut off first (run 'vm-ctl.sh shutdown' or 'stop')"
+    DISK="$(vsh virsh domblklist "$TARGET" --details | awk '$1 == "file" && $2 == "disk" {print $4; exit}')"
+    [[ -n "$DISK" ]] || die "could not determine disk for '$TARGET'"
+    XML="$VM_STATE_DIR/$TARGET.xml"
+    [[ "$TARGET" == "$VM_NAME" ]] || XML="$VM_STATE_DIR/$TARGET.xml"
+    step "redefine" "regenerating domain XML for '$TARGET' with current config"
+    write_domain_xml "$DISK" "" "none" "$TARGET" > "$XML"
+    vsh virsh undefine "$TARGET" --snapshots-metadata >/dev/null 2>&1 || true
+    vsh virsh define "$XML" >/dev/null
+    ok "redefined '$TARGET' (nested virt: $([[ ${NESTED_VIRT:-0} == 1 ]] && echo on || echo off))"
+    ;;
   delete)
     NAME="${1:-}"
     [[ -n "$NAME" ]] || die "usage: vm-ctl.sh delete <name>"
@@ -222,6 +235,7 @@ Usage: vm-ctl.sh [--vm NAME] COMMAND [args...]
   pause|resume                suspend/resume
   console | ip | ssh [cmd]    access guest
   mount | unmount | mount-status  host-side VM filesystem mount (sshfs)
+  redefine                    regenerate domain XML from current disk + config (shut off)
   reset                       discard session overlay, boot fresh from clean.qcow2
   clone NAME [--from clean|current] [--start]
                               create another VM (overlay from clean, or full copy of current)
