@@ -213,16 +213,32 @@ vm_ip() {
   printf '%s\n' "$ip"
 }
 
+# Returns 0 if AppArmor's fusermount3 profile would block mounts under /run/media/.
+apparmor_blocks_run_media() {
+  local profile="/etc/apparmor.d/fusermount3"
+  [[ -f "$profile" ]] || return 1   # no profile → not blocked
+  # local override can grant it
+  if [[ -f /etc/apparmor.d/local/fusermount3 ]] && grep -q '/run/media' /etc/apparmor.d/local/fusermount3 2>/dev/null; then
+    return 1
+  fi
+  # profile itself must explicitly allow /run/media
+  if grep -q '/run/media' "$profile" 2>/dev/null; then
+    return 1
+  fi
+  return 0
+}
+
 mount_base_auto() {
   local user="${USER:-$(id -un)}"
-  if [[ -d "/run/media/$user" && -w "/run/media/$user" ]]; then
+  # /run/media/$user is the "natural" location but AppArmor blocks it on
+  # Ubuntu/Debian by default (fusermount3 profile omits /run/media/**).
+  # Only use it if it's writable AND AppArmor allows it.
+  if [[ -d "/run/media/$user" && -w "/run/media/$user" ]] && ! apparmor_blocks_run_media; then
     printf '/run/media/%s' "$user"
     return 0
   fi
-  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-    printf '%s/opencode-vm-mnt' "$XDG_RUNTIME_DIR"
-    return 0
-  fi
+  # ~/.local/mnt: always user-writable, AppArmor-allowed (@{HOME}/**/),
+  # Dolphin-friendly (no admin:// prefix), persists across reboots.
   printf '%s/.local/mnt' "$HOME"
 }
 
