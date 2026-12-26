@@ -68,7 +68,7 @@ detect_distro() {
     source /etc/os-release
     id="${ID:-}"; like="${ID_LIKE:-}"; ver="${VERSION_ID:-}"
   fi
-  printf '%s %s %s' "$id" "$like" "$ver"
+  printf '%s %s %s\n' "$id" "$like" "$ver"
 }
 
 have_iso_tool() {

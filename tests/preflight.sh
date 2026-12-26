@@ -18,8 +18,7 @@ python3 -m py_compile "$ROOT/scripts/lib/render_seed.py"
 log "checking config load and overrides"
 load_config
 [[ "$VM_RAM_MIB" == 8192 ]] || die "unexpected default VM_RAM_MIB=$VM_RAM_MIB"
-VM_RAM_MIB=4096 load_config
-[[ "$VM_RAM_MIB" == 4096 ]] || die "env override failed"
+( export VM_RAM_MIB=4096; load_config; [[ "$VM_RAM_MIB" == 4096 ]] ) || die "env override failed"
 
 log "checking cloud-init seed rendering"
 python3 "$ROOT/scripts/lib/render_seed.py" \

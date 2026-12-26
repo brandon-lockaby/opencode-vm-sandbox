@@ -51,7 +51,7 @@ if (( avail_ram_mib < VM_RAM_MIB )); then
   warn "less free RAM than VM_RAM_MIB"
 fi
 parent="$(dirname "$VM_STATE_DIR")"
-while [[ ! -d "$parent" ]]; do parent="$(dirname "$parent"); done
+while [[ ! -d "$parent" ]]; do parent="$(dirname "$parent")"; done
 avail_disk_gib="$(df -BG --output=avail "$parent" | tail -1 | tr -dc '0-9')"
 log "available disk on $parent: ${avail_disk_gib} GiB (VM wants ${VM_DISK_GIB} GiB + image overhead)"
 if (( avail_disk_gib < VM_DISK_GIB + 10 )); then
