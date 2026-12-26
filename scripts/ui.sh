@@ -63,7 +63,8 @@ pause() {
 }
 
 menu() {
-  local title="$1" text="$2" height="$3"; shift 3
+  local title="${1:-}" text="${2:-}" height="${3:-12}"
+  if (( $# >= 3 )); then shift 3; else shift $#; fi
   local tags=() arr=() i=1 choice
   while (($#)); do
     tags+=("$1")
@@ -271,15 +272,18 @@ main_menu() {
           cur_path="$(resolve_mount_path)"
           auto_name="$(mount_name_auto)"
           auto_base="$(mount_base_auto)"
-          choice="$(menu "VM filesystem mount" \\
-            "Mounts the VM root FS on the host via sshfs (host-initiated; VM gets no host access). Empty = automatic." 18 \\
-            "toggle"   "Toggle mount on/off (currently: $([[ ${MOUNT_ENABLED:-1} == 1 ]] && echo on || echo off))" \\
-            "name"     "Mount name (currently: ${MOUNT_NAME:-<auto: $auto_name>})" \\
-            "base"     "Mount base dir (currently: ${MOUNT_BASE:-<auto: $auto_base>})" \\
-            "mount"    "Mount now" \\
-            "unmount"  "Unmount now" \\
-            "status"   "Show mount status" \\
-            "back"     "Back")" || break
+          if [[ "${MOUNT_ENABLED:-1}" == 1 ]]; then mt_state=on; else mt_state=off; fi
+          toggle_label="Toggle mount on/off (currently: $mt_state)"
+          name_label="Mount name (currently: ${MOUNT_NAME:-<auto: $auto_name>})"
+          base_label="Mount base dir (currently: ${MOUNT_BASE:-<auto: $auto_base>})"
+          choice="$(menu "VM filesystem mount" "Mounts the VM root FS on the host via sshfs. Empty = automatic." 18 \
+            "toggle" "$toggle_label" \
+            "name" "$name_label" \
+            "base" "$base_label" \
+            "mount" "Mount now" \
+            "unmount" "Unmount now" \
+            "status" "Show mount status" \
+            "back" "Back")" || break
           case "$choice" in
             toggle)
               if [[ "${MOUNT_ENABLED:-1}" == 1 ]]; then
@@ -324,6 +328,7 @@ main_menu() {
           esac
         done
         ;;
+
       theme)
         choice="$(menu "Color theme" "Pick a menu color theme (saved to config/user.conf)" 15 \
           "ocean"   "Ocean — blue with cyan highlights (default)" \
