@@ -2,6 +2,9 @@
 # Shared helpers for opencode-vm-sandbox.
 set -euo pipefail
 
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/domain.sh"
+
 CONFIG_KEYS=(
   VM_NAME VM_HOSTNAME VM_USER VM_RAM_MIB VM_VCPUS VM_DISK_GIB
   VM_NETWORK VM_PAIR_PORT GUEST_SOURCE GUEST_DISTRO GUEST_CLOUD_URL
@@ -15,8 +18,10 @@ repo_root() {
 }
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
+ok()   { printf '\033[1;32m ok:\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+step() { local tag="$1"; shift; printf '\033[1;36m[%s]\033[0m %s\n' "$tag" "$*" >&2; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -35,9 +40,7 @@ load_config() {
   local root; root="$(repo_root)"
   local -A env_overrides=()
   local k
-  for k in "${CONFIG_KEYS[@]}"; do
-    if [[ -v $k ]]; then env_overrides[$k]=${!k}; fi
-  done
+  for k in "${CONFIG_KEYS[@]}"; do env_overrides[$k]=${!k-}; done
   # shellcheck disable=SC1091
   source "$root/config/defaults.conf"
   if [[ -f "$root/config/user.conf" ]]; then
@@ -45,20 +48,50 @@ load_config() {
     source "$root/config/user.conf"
   fi
   for k in "${CONFIG_KEYS[@]}"; do
-    if [[ -v 'env_overrides[$k]' ]]; then
-      printf -v "$k" '%s' "${env_overrides[$k]}"
-    fi
+    [[ -n "${env_overrides[$k]}" ]] && printf -v "$k" '%s' "${env_overrides[$k]}"
   done
   VM_IMAGE_DIR="$VM_STATE_DIR/images"
   VM_SEED_DIR="$VM_STATE_DIR/seed"
   VM_CACHE_DIR="$VM_STATE_DIR/cache"
   VM_SSH_KEY="$VM_STATE_DIR/id_ed25519"
   VM_STATE_FILE="$VM_STATE_DIR/state.env"
+  VM_XML_FILE="$VM_STATE_DIR/domain.xml"
+  VM_PID_FILE="$VM_STATE_DIR/tunnel.pid"
+}
+
+# Best-effort group fix for files QEMU (libvirt-qemu) must read/write.
+qemu_chgrp() {
+  local target="${1:-}" group="libvirt-qemu"
+  [[ -n "$target" ]] || return 0
+  getent group "$group" >/dev/null || return 0
+  chgrp "$group" "$target" 2>/dev/null || true
+}
+
+# Ensure QEMU can access a file: prefer libvirt-qemu group + tight mode,
+# fall back to world-readable/writable if the state dir isn't group-owned.
+qemu_access() {
+  local target="$1" grp_mode="$2" other_mode="$3"
+  qemu_chgrp "$target"
+  if [[ "$(stat -c %G "$target" 2>/dev/null || true)" == "libvirt-qemu" ]]; then
+    chmod "$grp_mode" "$target"
+  else
+    chmod "$other_mode" "$target"
+  fi
 }
 
 ensure_state_dirs() {
   mkdir -p "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
-  chmod 700 "$VM_STATE_DIR"
+  chmod 750 "$VM_STATE_DIR"
+  chmod 2770 "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
+  qemu_chgrp "$VM_STATE_DIR"
+  qemu_chgrp "$VM_IMAGE_DIR"
+  qemu_chgrp "$VM_SEED_DIR"
+  qemu_chgrp "$VM_CACHE_DIR"
+  # If the state dir couldn't be group-owned by libvirt-qemu, allow traversal
+  if [[ "$(stat -c %G "$VM_STATE_DIR")" != "libvirt-qemu" ]]; then
+    chmod 755 "$VM_STATE_DIR"
+    chmod 2775 "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
+  fi
 }
 
 detect_distro() {
@@ -86,6 +119,7 @@ iso_builder() {
 build_seed_iso() {
   local outdir="$1" volid="${2:-cidata}"
   local tool; tool="$(iso_builder)" || die "no ISO builder (genisoimage/xorriso/mkisofs)"
+  rm -f "$outdir/seed.iso"
   case "$tool" in
     genisoimage|mkisofs)
       "$tool" -quiet -output "$outdir/seed.iso" -volid "$volid" \
@@ -96,29 +130,77 @@ build_seed_iso() {
         -joliet -rock "$outdir/user-data" "$outdir/meta-data"
       ;;
   esac
+  qemu_access "$outdir/seed.iso" 640 644
 }
 
 require_kvm() {
   [[ -e /dev/kvm ]] || die "/dev/kvm missing (hardware virtualization unavailable or kvm module not loaded)"
+  if ! [[ -w /dev/kvm ]]; then
+    die "/dev/kvm not writable by $(whoami); add your user to the 'kvm' group and start a fresh login session"
+  fi
   if ! id -nG | tr ' ' '\n' | grep -qx kvm; then
-    warn "your user is not in the 'kvm' group; /dev/kvm may not be writable"
+    warn "current shell does not have the 'kvm' group; QEMU may fail to start"
+  fi
+}
+
+# Start virsh via `sg libvirt -c` when the user's shell has stale supplementary
+# groups (common after `usermod -aG libvirt` without a full re-login).
+LIBVIRT_USE_SG=0
+init_libvirt() {
+  if have virsh && virsh list --all >/dev/null 2>&1; then
+    LIBVIRT_USE_SG=0
+    return 0
+  fi
+  if have sg && getent group libvirt | grep -qw "$(whoami)" && \
+     sg libvirt -c 'virsh list --all' >/dev/null 2>&1; then
+    LIBVIRT_USE_SG=1
+    warn "shell has stale group membership; automatically using 'sg libvirt -c' (a full re-login fixes this permanently)"
+    return 0
+  fi
+  if ! have virsh; then
+    die "virsh not found (run scripts/bootstrap-host.sh --install)"
+  fi
+  if ! id -nG | tr ' ' '\n' | grep -qx libvirt; then
+    die "user '$(whoami)' is not in the 'libvirt' group: run 'scripts/bootstrap-host.sh --install', then log out completely and back in"
+  fi
+  die "cannot connect to libvirt: check 'systemctl is-active libvirtd' and '/var/run/libvirt/libvirt-sock'"
+}
+
+vsh() {
+  if (( LIBVIRT_USE_SG )); then
+    local joined
+    printf -v joined '%q ' "$@"
+    sg libvirt -c "$joined"
+  else
+    "$@"
   fi
 }
 
 require_libvirt() {
   need virsh virt-install qemu-img
-  virsh list --all >/dev/null 2>&1 || die "cannot connect to libvirt (is libvirtd running and user in 'libvirt' group?)"
+  init_libvirt
+}
+
+# Create a qcow2 overlay with an explicit backing format (required by qemu-img >= 10).
+make_overlay() {
+  local backing="$1" dest="$2"
+  [[ -f "$backing" ]] || die "backing image not found: $backing"
+  rm -f "$dest"
+  qemu-img create -f qcow2 -F qcow2 -b "$backing" "$dest"
+  qemu_access "$dest" 660 666
 }
 
 vm_state() {
-  virsh domstate "$VM_NAME" 2>/dev/null || echo "undefined"
+  vsh virsh domstate "$VM_NAME" 2>/dev/null || echo "undefined"
 }
 
 vm_ip() {
   local ip
-  ip="$(virsh domifaddr "$VM_NAME" --source agent 2>/dev/null | awk '$4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $4; exit}')" || true
+  # virsh domifaddr prints "<addr>/<prefix>" in column 4 (both agent and arp)
+  local awk_filter='$3 ~ /^ipv4$/ && $1 != "lo" {split($4,a,"/"); if (a[1] ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && a[1] !~ /^127\./) {print a[1]; exit}}'
+  ip="$(vsh virsh domifaddr "$VM_NAME" --source agent 2>/dev/null | awk "$awk_filter")" || true
   if [[ -z "$ip" ]]; then
-    ip="$(virsh domifaddr "$VM_NAME" --source arp 2>/dev/null | awk '$4 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $4; exit}')" || true
+    ip="$(vsh virsh domifaddr "$VM_NAME" --source arp 2>/dev/null | awk "$awk_filter")" || true
   fi
   [[ -n "$ip" ]] || return 1
   printf '%s\n' "$ip"
@@ -130,10 +212,23 @@ save_state() {
   for k in "$@"; do
     printf '%s=%q\n' "$k" "${!k}" >> "$VM_STATE_FILE"
   done
+  chmod 600 "$VM_STATE_FILE"
 }
 
 load_state() {
   [[ -f "$VM_STATE_FILE" ]] || return 1
   # shellcheck disable=SC1090
   source "$VM_STATE_FILE"
+}
+
+# Print a single-line progress indicator every $2 seconds until $1 seconds elapse.
+wait_tick() {
+  local limit="${1:-60}" every="${2:-10}" start=$SECONDS last=0
+  while (( SECONDS - start < limit )); do
+    if (( SECONDS - last >= every )); then
+      last=$SECONDS
+      printf '\033[1;34m...\033[0m still waiting (%ds/%ds)\n' "$((SECONDS - start))" "$limit" >&2
+    fi
+    sleep 1
+  done
 }

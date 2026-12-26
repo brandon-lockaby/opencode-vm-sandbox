@@ -1,69 +1,197 @@
 #!/usr/bin/env bash
-# Basic VM lifecycle controls (M2-ready).
+# M2-lite: VM lifecycle, clones, snapshots, and diagnostics.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 load_config
-ensure_state_dirs
 require_libvirt
+ensure_state_dirs
+
+TARGET="$VM_NAME"
+if [[ "${1:-}" == "--vm" ]]; then
+  TARGET="${2:?--vm requires a domain name}"
+  shift 2
+fi
 CMD="${1:-status}"
 shift || true
 
+valid_name() { [[ "$1" =~ ^[a-zA-Z0-9._-]+$ ]]; }
+dom_exists() { vsh virsh domstate "$1" >/dev/null 2>&1; }
+dom_state()  { vsh virsh domstate "$1" 2>/dev/null || echo "undefined"; }
+dom_ip() {
+  local ip
+  local awk_filter='$3 ~ /^ipv4$/ && $1 != "lo" {split($4,a,"/"); if (a[1] ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && a[1] !~ /^127\./) {print a[1]; exit}}'
+  ip="$(vsh virsh domifaddr "$1" --source agent 2>/dev/null | awk "$awk_filter")" || true
+  if [[ -z "$ip" ]]; then
+    ip="$(vsh virsh domifaddr "$1" --source arp 2>/dev/null | awk "$awk_filter")" || true
+  fi
+  [[ -n "$ip" ]] || return 1
+  printf '%s\n' "$ip"
+}
+
 case "$CMD" in
+  list)
+    vsh virsh list --all
+    ;;
   status|info)
-    virsh domstate "$VM_NAME"
-    virsh dominfo "$VM_NAME" || true
+    echo "Domain: $TARGET"
+    dom_state "$TARGET"
+    if [[ "$(dom_state "$TARGET")" != "undefined" ]]; then
+      vsh virsh dominfo "$TARGET"
+    fi
     ;;
   start)
-    virsh start "$VM_NAME"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh start "$TARGET"
     ;;
   shutdown)
-    virsh shutdown "$VM_NAME"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh shutdown "$TARGET"
     ;;
   stop)
-    virsh destroy "$VM_NAME"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh destroy "$TARGET"
     ;;
   pause)
-    virsh suspend "$VM_NAME"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh suspend "$TARGET"
     ;;
   resume)
-    virsh resume "$VM_NAME"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh resume "$TARGET"
     ;;
   console)
-    exec virsh console "$VM_NAME"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    exec vsh virsh console "$TARGET"
     ;;
   ip)
-    vm_ip
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    dom_ip "$TARGET"
     ;;
   ssh)
-    ip="$(vm_ip)" || die "guest IP unavailable"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    [[ -f "$VM_SSH_KEY" ]] || die "SSH key missing: $VM_SSH_KEY"
+    ip="$(dom_ip "$TARGET")" || die "guest IP unavailable"
     ssh -i "$VM_SSH_KEY" \
       -o StrictHostKeyChecking=accept-new \
       -o "UserKnownHostsFile=$VM_STATE_DIR/known_hosts" \
       "$VM_USER@$ip" "$@"
     ;;
   reset)
-    # Discard session overlay and create a fresh one from clean.qcow2
-    [[ -f "$VM_STATE_FILE" ]] && load_state
+    if [[ "$TARGET" != "$VM_NAME" ]]; then
+      die "reset is only supported for the primary VM '$VM_NAME' (use 'clone' for others)"
+    fi
+    load_state || true
     CLEAN="${CLEAN_IMAGE:-$VM_IMAGE_DIR/clean.qcow2}"
     SESSION="${SESSION_IMAGE:-$VM_IMAGE_DIR/session.qcow2}"
-    [[ -f "$CLEAN" ]] || die "no frozen image: $CLEAN"
-    if [[ "$(vm_state)" != "shut off" ]]; then
-      virsh destroy "$VM_NAME" >/dev/null
+    [[ -f "$CLEAN" ]] || die "no frozen image: $CLEAN (run scripts/vm-create.sh first)"
+    if [[ "$(dom_state "$TARGET")" != "shut off" ]] && dom_exists "$TARGET"; then
+      vsh virsh destroy "$TARGET" >/dev/null
     fi
-    rm -f "$SESSION"
-    qemu-img create -f qcow2 -b "$CLEAN" "$SESSION"
-    log "fresh session overlay created from $CLEAN"
-    virsh start "$VM_NAME"
+    step "reset" "discarding $SESSION and creating a fresh overlay from $CLEAN"
+    make_overlay "$CLEAN" "$SESSION"
+    if ! dom_exists "$TARGET"; then
+      write_domain_xml "$SESSION" "" "none" > "$VM_XML_FILE"
+      vsh virsh define "$VM_XML_FILE" >/dev/null
+    fi
+    ok "fresh session overlay ready; booting $TARGET"
+    vsh virsh start "$TARGET"
+    ;;
+  clone)
+    NEW="${1:-}"
+    [[ -n "$NEW" ]] || die "usage: vm-ctl.sh clone <new-name> [--from clean|current] [--start]"
+    valid_name "$NEW" || die "invalid VM name '$NEW' (use letters, digits, '.', '_', '-')"
+    shift
+    FROM="clean"; DO_START=0
+    while (($#)); do
+      case "$1" in
+        --from) FROM="${2:?--from requires clean|current}"; shift 2 ;;
+        --start) DO_START=1; shift ;;
+        *) die "unknown clone option: $1" ;;
+      esac
+    done
+    [[ "$FROM" == clean || "$FROM" == current ]] || die "--from must be 'clean' or 'current'"
+    dom_exists "$NEW" && die "domain '$NEW' already exists"
+    DEST="$VM_IMAGE_DIR/$NEW.qcow2"
+    [[ ! -f "$DEST" ]] || die "disk already exists: $DEST"
+    if [[ "$FROM" == clean ]]; then
+      CLEAN="${CLEAN_IMAGE:-$VM_IMAGE_DIR/clean.qcow2}"
+      [[ -f "$CLEAN" ]] || die "no frozen image: $CLEAN"
+      step "clone" "creating overlay from $CLEAN -> $DEST"
+      make_overlay "$CLEAN" "$DEST"
+    else
+      SESSION="${SESSION_IMAGE:-$VM_IMAGE_DIR/session.qcow2}"
+      [[ -f "$SESSION" ]] || die "no session image: $SESSION"
+      step "clone" "converting current disk $SESSION -> $DEST (independent copy)"
+      qemu-img convert -O qcow2 "$SESSION" "$DEST"
+      qemu_access "$DEST" 660 666
+    fi
+    XML="$VM_STATE_DIR/$NEW.xml"
+    write_domain_xml "$DEST" "" "none" "$NEW" > "$XML"
+    vsh virsh define "$XML" >/dev/null
+    ok "cloned '$NEW' from $FROM (shut off)"
+    (( DO_START )) && vsh virsh start "$NEW"
+    ;;
+  delete)
+    NAME="${1:-}"
+    [[ -n "$NAME" ]] || die "usage: vm-ctl.sh delete <name>"
+    dom_exists "$NAME" || die "domain '$NAME' not defined"
+    if [[ "$(dom_state "$NAME")" != "shut off" ]]; then
+      step "delete" "shutting down '$NAME' before deletion"
+      vsh virsh shutdown "$NAME" >/dev/null
+      deadline=$((SECONDS + 90))
+      while (( SECONDS < deadline )) && [[ "$(dom_state "$NAME")" != "shut off" ]]; do
+        sleep 2
+      done
+      [[ "$(dom_state "$NAME")" == "shut off" ]] || die "'$NAME' did not shut down; run 'vm-ctl.sh --vm $NAME stop' and retry"
+    fi
+    DISK="$(vsh virsh domblklist "$NAME" --details | awk '$2 == "disk" && $3 == "file" {print $4; exit}')"
+    vsh virsh undefine "$NAME" --snapshots-metadata >/dev/null
+    [[ -n "$DISK" && "$DISK" == "$VM_IMAGE_DIR/"* ]] && rm -f "$DISK"
+    rm -f "$VM_STATE_DIR/$NAME.xml"
+    ok "deleted domain '$NAME' and its disk"
+    ;;
+  snapshot)
+    NAME="${1:-}"
+    [[ -n "$NAME" ]] || die "usage: vm-ctl.sh snapshot <snapshot-name>"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh snapshot-create-as "$TARGET" "$NAME" --description "manual snapshot" --atomic
+    ok "snapshot '$NAME' created for '$TARGET'"
+    ;;
+  snapshots)
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh snapshot-list "$TARGET"
+    ;;
+  snapshot-revert)
+    NAME="${1:-}"
+    [[ -n "$NAME" ]] || die "usage: vm-ctl.sh snapshot-revert <snapshot-name>"
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vsh virsh snapshot-revert "$TARGET" "$NAME"
+    ok "reverted '$TARGET' to snapshot '$NAME'"
+    ;;
+  doctor)
+    exec "$(dirname "${BASH_SOURCE[0]}")/doctor.sh"
     ;;
   -h|--help)
     cat <<'EOF'
-Usage: vm-ctl.sh [status|start|shutdown|stop|pause|resume|console|ip|ssh|reset]
+Usage: vm-ctl.sh [--vm NAME] COMMAND [args...]
 
-  reset   destroy the VM, discard session.qcow2, create a fresh overlay from
-          clean.qcow2, and boot (M2 lifecycle preview).
-  ssh     pass remaining args as the remote command (default: interactive shell).
+  list                        list all libvirt domains
+  status|info                 domain state and details
+  start|shutdown|stop         power controls
+  pause|resume                suspend/resume
+  console | ip | ssh [cmd]    access guest
+  reset                       discard session overlay, boot fresh from clean.qcow2
+  clone NAME [--from clean|current] [--start]
+                              create another VM (overlay from clean, or full copy of current)
+  delete NAME                 remove a shut-off VM and its disk
+  snapshot NAME               create a libvirt snapshot for the target VM
+  snapshots                   list snapshots
+  snapshot-revert NAME        revert to a snapshot
+  doctor                      host/VM diagnostics
+
+Use --vm NAME to target a clone, e.g. vm-ctl.sh --vm myclone start
 EOF
     ;;
-  *) die "unknown command: $CMD" ;;
+  *) die "unknown command: $CMD (run with --help)" ;;
 esac
