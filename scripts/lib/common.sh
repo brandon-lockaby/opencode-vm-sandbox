@@ -80,6 +80,12 @@ qemu_access() {
 }
 
 ensure_state_dirs() {
+  if [[ ! -d "$VM_STATE_DIR" ]] && ! mkdir -p "$VM_STATE_DIR" 2>/dev/null; then
+    local old="${XDG_DATA_HOME:-$HOME/.local/share}/opencode-vm-sandbox"
+    local hint="run 'scripts/bootstrap-host.sh --install' to create it (sudo will prompt)"
+    [[ -d "$old" ]] && hint="$hint and migrate your cached image from $old"
+    die "cannot create state directory $VM_STATE_DIR — $hint"
+  fi
   mkdir -p "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
   chmod 750 "$VM_STATE_DIR"
   chmod 2770 "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
@@ -191,7 +197,9 @@ make_overlay() {
 }
 
 vm_state() {
-  vsh virsh domstate "$VM_NAME" 2>/dev/null || echo "undefined"
+  local s
+  s="$(vsh virsh domstate "$VM_NAME" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 || true)"
+  printf '%s\n' "${s:-undefined}"
 }
 
 vm_ip() {

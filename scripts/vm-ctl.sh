@@ -5,7 +5,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
 load_config
 require_libvirt
-ensure_state_dirs
 
 TARGET="$VM_NAME"
 if [[ "${1:-}" == "--vm" ]]; then
@@ -17,7 +16,11 @@ shift || true
 
 valid_name() { [[ "$1" =~ ^[a-zA-Z0-9._-]+$ ]]; }
 dom_exists() { vsh virsh domstate "$1" >/dev/null 2>&1; }
-dom_state()  { vsh virsh domstate "$1" 2>/dev/null || echo "undefined"; }
+dom_state() {
+  local s
+  s="$(vsh virsh domstate "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1 || true)"
+  printf '%s\n' "${s:-undefined}"
+}
 dom_ip() {
   local ip
   local awk_filter='$3 ~ /^ipv4$/ && $1 != "lo" {split($4,a,"/"); if (a[1] ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && a[1] !~ /^127\./) {print a[1]; exit}}'
@@ -81,6 +84,7 @@ case "$CMD" in
     if [[ "$TARGET" != "$VM_NAME" ]]; then
       die "reset is only supported for the primary VM '$VM_NAME' (use 'clone' for others)"
     fi
+    ensure_state_dirs
     load_state || true
     CLEAN="${CLEAN_IMAGE:-$VM_IMAGE_DIR/clean.qcow2}"
     SESSION="${SESSION_IMAGE:-$VM_IMAGE_DIR/session.qcow2}"
@@ -112,6 +116,7 @@ case "$CMD" in
     done
     [[ "$FROM" == clean || "$FROM" == current ]] || die "--from must be 'clean' or 'current'"
     dom_exists "$NEW" && die "domain '$NEW' already exists"
+    ensure_state_dirs
     DEST="$VM_IMAGE_DIR/$NEW.qcow2"
     [[ ! -f "$DEST" ]] || die "disk already exists: $DEST"
     if [[ "$FROM" == clean ]]; then

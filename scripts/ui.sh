@@ -81,7 +81,7 @@ main_menu() {
   while true; do
     choice="$(menu "OpenCode VM Sandbox" \
       "Host-controlled KVM sandbox — choose an action" 21 \
-      "setup"     "Initial host setup (packages, groups, state dir)" \
+      "setup"     "Initial host setup (packages, groups, state dir; migrates old images)" \
       "configure" "Configure VM options (RAM, disk, guest source)" \
       "image"     "Prepare guest image (auto/cloud/iso/image)" \
       "create"    "Create VM + install OpenCode + freeze clean.qcow2" \
@@ -140,10 +140,11 @@ main_menu() {
         run "Create VM + install OpenCode + freeze clean image" "$SCRIPTS/vm-create.sh"
         ;;
       pair)
-        choice="$(menu "Pair OpenCode" "Local-only Web UI pairing link" 13 \
-          "foreground" "Request link and keep tunnel open (Ctrl+C to close)" \
-          "background" "Request link and leave tunnel in background" \
-          "stop-tunnel" "Stop background tunnel")" || continue
+        choice="$(menu "Pair OpenCode" \
+          "A tunnel is a temporary SSH port-forward from your host's 127.0.0.1 to the VM's OpenCode Web UI. It must stay alive while you use the link. 'Foreground' keeps it tied to this window (Ctrl+C closes it); 'Background' keeps it alive after you return to the menu." 16 \
+          "foreground" "Keep tunnel open in this window (Ctrl+C when done)" \
+          "background" "Keep tunnel alive in background after returning to menu" \
+          "stop-tunnel" "Stop the background tunnel")" || continue
         case "$choice" in
           foreground) run "Pair (tunnel in foreground)" "$SCRIPTS/pair.sh" ;;
           background) run "Pair (background tunnel)" "$SCRIPTS/pair.sh" --keep ;;
