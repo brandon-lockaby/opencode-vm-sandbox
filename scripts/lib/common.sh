@@ -89,15 +89,14 @@ ensure_state_dirs() {
   mkdir -p "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
   chmod 750 "$VM_STATE_DIR"
   chmod 2770 "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
-  qemu_chgrp "$VM_STATE_DIR"
-  qemu_chgrp "$VM_IMAGE_DIR"
-  qemu_chgrp "$VM_SEED_DIR"
-  qemu_chgrp "$VM_CACHE_DIR"
-  # If the state dir couldn't be group-owned by libvirt-qemu, allow traversal
-  if [[ "$(stat -c %G "$VM_STATE_DIR")" != "libvirt-qemu" ]]; then
-    chmod 755 "$VM_STATE_DIR"
-    chmod 2775 "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"
-  fi
+  local d
+  for d in "$VM_STATE_DIR" "$VM_IMAGE_DIR" "$VM_SEED_DIR" "$VM_CACHE_DIR"; do
+    qemu_chgrp "$d"
+    # Ensure libvirt-qemu can traverse even when chgrp isn't permitted
+    if [[ "$(stat -c %G "$d")" != "libvirt-qemu" ]]; then
+      chmod 2775 "$d"
+    fi
+  done
 }
 
 detect_distro() {

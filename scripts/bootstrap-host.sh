@@ -196,8 +196,15 @@ sudo chmod g+s "$VM_STATE_DIR"
 OLD_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/opencode-vm-sandbox"
 if [[ "$OLD_DIR" != "$VM_STATE_DIR" && -d "$OLD_DIR" ]] && [[ -z "$(ls -A "$VM_STATE_DIR" 2>/dev/null)" ]]; then
   log "migrating existing state from $OLD_DIR -> $VM_STATE_DIR"
-  mv "$OLD_DIR"/. "$VM_STATE_DIR"/
-  rmdir "$OLD_DIR"
+  if [[ -z "$(ls -A "$VM_STATE_DIR")" ]]; then
+    rmdir "$VM_STATE_DIR"
+    mv "$OLD_DIR" "$VM_STATE_DIR"
+  else
+    shopt -s dotglob nullglob
+    mv "$OLD_DIR"/* "$VM_STATE_DIR"/
+    shopt -u dotglob nullglob
+    rmdir "$OLD_DIR"
+  fi
   sudo chown -R "$(whoami):libvirt-qemu" "$VM_STATE_DIR"
   sudo chmod 2750 "$VM_STATE_DIR"
   sudo find "$VM_STATE_DIR" -type d -exec chmod 2770 {} +
