@@ -46,14 +46,42 @@ case "$CMD" in
   start)
     dom_exists "$TARGET" || die "domain '$TARGET' not defined"
     vsh virsh start "$TARGET"
+    if [[ "$TARGET" == "$VM_NAME" ]]; then
+      auto_mount_if_enabled
+    fi
     ;;
   shutdown)
     dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    if [[ "$TARGET" == "$VM_NAME" ]]; then
+      vm_unmount || true
+    fi
     vsh virsh shutdown "$TARGET"
     ;;
   stop)
     dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    if [[ "$TARGET" == "$VM_NAME" ]]; then
+      vm_unmount || true
+    fi
     vsh virsh destroy "$TARGET"
+    ;;
+  mount)
+    dom_exists "$TARGET" || die "domain '$TARGET' not defined"
+    vm_mount
+    ;;
+  unmount)
+    vm_unmount
+    ;;
+  mount-status)
+    p="$(resolve_mount_path)"
+    echo "mount enabled: $MOUNT_ENABLED"
+    echo "mount point:   $p"
+    if mountpoint -q "$p" 2>/dev/null; then
+      echo "status:        mounted"
+    elif [[ -e "$p" ]]; then
+      echo "status:        not mounted (directory exists)"
+    else
+      echo "status:        not mounted (no directory)"
+    fi
     ;;
   pause)
     dom_exists "$TARGET" || die "domain '$TARGET' not defined"
@@ -90,6 +118,7 @@ case "$CMD" in
     SESSION="${SESSION_IMAGE:-$VM_IMAGE_DIR/session.qcow2}"
     [[ -f "$CLEAN" ]] || die "no frozen image: $CLEAN (run scripts/vm-create.sh first)"
     if [[ "$(dom_state "$TARGET")" != "shut off" ]] && dom_exists "$TARGET"; then
+      vm_unmount || true
       vsh virsh destroy "$TARGET" >/dev/null
     fi
     step "reset" "discarding $SESSION and creating a fresh overlay from $CLEAN"
@@ -100,6 +129,7 @@ case "$CMD" in
     fi
     ok "fresh session overlay ready; booting $TARGET"
     vsh virsh start "$TARGET"
+    auto_mount_if_enabled
     ;;
   clone)
     NEW="${1:-}"
@@ -186,6 +216,7 @@ Usage: vm-ctl.sh [--vm NAME] COMMAND [args...]
   start|shutdown|stop         power controls
   pause|resume                suspend/resume
   console | ip | ssh [cmd]    access guest
+  mount | unmount | mount-status  host-side VM filesystem mount (sshfs)
   reset                       discard session overlay, boot fresh from clean.qcow2
   clone NAME [--from clean|current] [--start]
                               create another VM (overlay from clean, or full copy of current)

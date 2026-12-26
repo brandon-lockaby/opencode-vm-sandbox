@@ -70,6 +70,7 @@ while (( SECONDS < deadline )); do
 done
 [[ -n "$ip" ]] || die "could not determine guest IP (is qemu-guest-agent installed?)"
 ok "guest IP: $ip"
+(( MOUNT_ENABLED )) && auto_mount_if_enabled >/dev/null 2>&1 || true
 
 if (( LAN )); then
   LAN_ADDR=""

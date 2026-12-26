@@ -34,7 +34,7 @@ fi
 
 printf 'tools:           '
 missing=()
-for c in virsh virt-install qemu-img genisoimage xorriso curl jq python3 ssh whiptail; do
+for c in virsh virt-install qemu-img genisoimage xorriso curl jq python3 ssh whiptail sshfs; do
   have "$c" || missing+=("$c")
 done
 if ((${#missing[@]})); then printf 'missing: %s\n' "${missing[*]}"; else echo 'all present'; fi
@@ -55,6 +55,15 @@ fi
 if [[ -f "$VM_PID_FILE" ]]; then
   pid="$(cat "$VM_PID_FILE" 2>/dev/null || true)"
   printf 'pair tunnel:     pid=%s %s\n' "${pid:-?}" "$([[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && echo '(alive)' || echo '(stale)')"
+fi
+
+printf 'mount enabled:   %s\n' "${MOUNT_ENABLED:-0}"
+mp="$(resolve_mount_path)"
+printf 'mount point:     %s %s\n' "$mp" "$([[ -d "$mp" ]] && echo '(exists)' || echo '(missing)')"
+if mountpoint -q "$mp" 2>/dev/null; then
+  printf 'mount status:    mounted\n'
+else
+  printf 'mount status:    not mounted\n'
 fi
 
 if have journalctl; then

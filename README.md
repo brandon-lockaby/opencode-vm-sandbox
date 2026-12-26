@@ -114,6 +114,7 @@ session.qcow2    <- writable overlay used by the running VM
 - **No host secrets or mounts:** the guest sees only its own virtual disk and NAT network. A malicious command inside the VM cannot read your host files or run host commands.
 - **M1 network is unrestricted NAT:** the agent can reach the internet (needed for OpenCode Go and installing the binary). Treat anything inside the VM as disposable; don't put secrets there. M3 will add VM-scoped default-deny egress + realtime DNS allow/deny.
 - **VM sudo:** the `agent` user has passwordless `sudo` *inside the disposable VM only*. Host sudo is never granted.
+- **VM filesystem mount (optional, on by default):** the host can mount the VM's root filesystem at `/run/media/<user>/<name>` (or your configured base) via `sshfs`, read/write, using the host-held SSH key. The VM gains no access to the host. Toggle/rename in the menu or `scripts/vm-ctl.sh mount|unmount|mount-status`; empty name/base = automatic (VM name / `/run/media/$USER` or runtime fallback). Unmounts on shutdown/reset.
 - **SSH key:** generated at `$VM_STATE_DIR/id_ed25519` and injected by cloud-init; kept outside the repo, used only host → VM.
 - **Future control plane:** switch enforcement and the switchboard UI will be host-side (`127.0.0.1` on the host), with no credentials or reachable port from the VM.
 

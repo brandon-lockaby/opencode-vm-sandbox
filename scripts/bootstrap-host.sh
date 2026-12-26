@@ -75,15 +75,15 @@ fi
 case "$id" in
   ubuntu|debian|pop|linuxmint)
     pkg_cmd=(sudo apt-get install -y)
-    pkgs=(qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst cloud-image-utils genisoimage osinfo-db util-linux-extra acl python3-qrcode)
+    pkgs=(qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst cloud-image-utils genisoimage osinfo-db util-linux-extra acl python3-qrcode sshfs fuse3)
     ;;
   fedora|rhel|centos|rocky|alma)
     pkg_cmd=(sudo dnf install -y)
-    pkgs=(qemu-kvm libvirt-daemon-config-network libvirt-daemon-kvm virt-install genisoimage libosinfo util-linux acl python3-qrcode)
+    pkgs=(qemu-kvm libvirt-daemon-config-network libvirt-daemon-kvm virt-install genisoimage libosinfo util-linux acl python3-qrcode sshfs fuse3)
     ;;
   arch|manjaro|endeavouros)
     pkg_cmd=(sudo pacman -S --needed --noconfirm)
-    pkgs=(qemu-base libvirt virt-install cdrtools libosinfo util-linux acl python-qrcode)
+    pkgs=(qemu-base libvirt virt-install cdrtools libosinfo util-linux acl python-qrcode sshfs fuse3)
     ;;
   *)
     die "unsupported distro '$id' for automatic package install; install QEMU/libvirt/virt-install manually"
@@ -194,6 +194,8 @@ fi
 log "creating state directory: $VM_STATE_DIR"
 sudo install -d -m 0750 -o "$(whoami)" -g libvirt-qemu "$VM_STATE_DIR"
 sudo chmod g+s "$VM_STATE_DIR"
+# Ensure a user-writable base for optional VM filesystem mounts (e.g. /run/media/$USER).
+sudo install -d -o "$(whoami)" -g "$(whoami)" -m 0700 "/run/media/$(whoami)" 2>/dev/null || true
 
 # Migrate the previous home-directory state (e.g. cached base.qcow2) if present
 OLD_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/opencode-vm-sandbox"

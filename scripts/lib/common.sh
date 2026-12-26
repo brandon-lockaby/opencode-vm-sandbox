@@ -10,7 +10,7 @@ CONFIG_KEYS=(
   VM_NETWORK VM_PAIR_PORT PAIR_HOSTNAME GUEST_SOURCE GUEST_DISTRO GUEST_CLOUD_URL
   GUEST_CLOUD_SHA256 GUEST_ISO GUEST_IMAGE GUEST_OS_VARIANT
   OPENCODE_VERSION OPENCODE_URL OPENCODE_SHA256 VM_STATE_DIR
-  FIREWALL_MODE HOST_BRIDGE UI_THEME
+  FIREWALL_MODE HOST_BRIDGE UI_THEME MOUNT_ENABLED MOUNT_BASE MOUNT_NAME
 )
 
 repo_root() {
@@ -211,6 +211,121 @@ vm_ip() {
   fi
   [[ -n "$ip" ]] || return 1
   printf '%s\n' "$ip"
+}
+
+mount_base_auto() {
+  local user="${USER:-$(id -un)}"
+  if [[ -d "/run/media/$user" && -w "/run/media/$user" ]]; then
+    printf '/run/media/%s' "$user"
+    return 0
+  fi
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    printf '%s/opencode-vm-mnt' "$XDG_RUNTIME_DIR"
+    return 0
+  fi
+  printf '%s/.local/mnt' "$HOME"
+}
+
+mount_name_auto() {
+  local name="${VM_NAME:-}"
+  [[ -n "$name" ]] || name="sandbox"
+  printf '%s' "$name"
+}
+
+resolve_mount_path() {
+  local base="${MOUNT_BASE:-}"
+  [[ -n "$base" ]] || base="$(mount_base_auto)"
+  local name="${MOUNT_NAME:-}"
+  [[ -n "$name" ]] || name="$(mount_name_auto)"
+  printf '%s/%s' "${base%/}" "$name"
+}
+
+guest_sftp_server() {
+  local ip="${1:-}"; [[ -n "$ip" ]] || ip="$(vm_ip || true)" || return 1
+  vsh ssh -T -i "$VM_SSH_KEY" \
+    -o StrictHostKeyChecking=accept-new \
+    -o "UserKnownHostsFile=$VM_STATE_DIR/known_hosts" \
+    -o BatchMode=yes -o ConnectTimeout=5 \
+    "agent@$ip" \
+    'for p in /usr/lib/openssh/sftp-server /usr/libexec/openssh/sftp-server /usr/lib/ssh/sftp-server; do [ -x "$p" ] && { echo "$p"; exit 0; }; done; exit 1' 2>/dev/null
+}
+
+vm_mount() {
+  (( MOUNT_ENABLED )) || { log "mount disabled (MOUNT_ENABLED=0)"; return 0; }
+  have sshfs || { warn "sshfs not installed; run scripts/bootstrap-host.sh --install"; return 1; }
+  local ip; ip="$(vm_ip 2>/dev/null || true)"
+  [[ -n "$ip" ]] || { warn "VM has no IP yet; cannot mount"; return 1; }
+  local path; path="$(resolve_mount_path)"
+  local base_dir; base_dir="$(dirname "$path")"
+  if [[ ! -w "$base_dir" ]]; then
+    sudo -n install -d -o "$(id -un)" -g "$(id -gn)" -m 0700 "$base_dir" 2>/dev/null || true
+  fi
+  mkdir -p "$base_dir"
+  if mountpoint -q "$path" 2>/dev/null; then
+    ok "already mounted at $path"
+    return 0
+  fi
+  if [[ -e "$path" && -n "$(ls -A "$path" 2>/dev/null)" ]]; then
+    die "mount point $path is non-empty; rename or clean it first"
+  fi
+  mkdir -p "$path"
+  local sftp; sftp="$(guest_sftp_server "$ip" 2>/dev/null || true)"
+  local opts=(
+    -o "IdentityFile=$VM_SSH_KEY"
+    -o "UserKnownHostsFile=$VM_STATE_DIR/known_hosts"
+    -o StrictHostKeyChecking=accept-new
+    -o reconnect
+    -o ServerAliveInterval=15
+    -o "uid=$(id -u)"
+    -o "gid=$(id -g)"
+  )
+  if [[ -n "$sftp" ]]; then
+    opts+=(-o "sftp_server=/usr/bin/sudo -n $sftp")
+  fi
+  step "mount" "mounting VM root FS at $path"
+  if sshfs "agent@$ip:/" "$path" "${opts[@]}" 2>&1; then
+    ok "mounted at $path"
+  else
+    rmdir "$path" 2>/dev/null || true
+    warn "sshfs mount failed"
+    return 1
+  fi
+}
+
+vm_unmount() {
+  local path; path="$(resolve_mount_path)"
+  if mountpoint -q "$path" 2>/dev/null; then
+    step "mount" "unmounting $path"
+    if fusermount3 -u "$path" 2>/dev/null || fusermount -u "$path" 2>/dev/null; then
+      ok "unmounted $path"
+    else
+      warn "could not unmount $path (busy?)"
+      return 1
+    fi
+  fi
+}
+
+auto_mount_if_enabled() {
+  (( MOUNT_ENABLED )) || return 0
+  have sshfs || return 0
+  # best-effort, non-fatal, in background
+  (
+    local deadline=$((SECONDS + 90)) ip=""
+    while (( SECONDS < deadline )); do
+      ip="$(vm_ip 2>/dev/null || true)"
+      [[ -n "$ip" ]] && break
+      sleep 3
+    done
+    [[ -n "$ip" ]] || exit 0
+    # wait for SSH
+    local i
+    for i in $(seq 1 30); do
+      ssh -o BatchMode=yes -o ConnectTimeout=3 -i "$VM_SSH_KEY" -o "UserKnownHostsFile=$VM_STATE_DIR/known_hosts" "agent@$ip" true >/dev/null 2>&1 && break
+      sleep 2
+    done
+    vm_mount >/dev/null 2>&1 || true
+  ) &
+  disown 2>/dev/null || true
 }
 
 save_state() {

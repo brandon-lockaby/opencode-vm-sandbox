@@ -139,6 +139,7 @@ main_menu() {
       "lifecycle" "VM lifecycle (run, pause, reset, console, ssh)" \
       "manage"    "Manage VMs (list, clone, snapshots, delete)" \
       "doctor"    "Doctor / diagnostics" \
+      "mount"     "VM filesystem mount (currently: $([[ ${MOUNT_ENABLED:-1} == 1 ]] && echo on || echo off))" \
       "theme"     "Color theme (currently: ${UI_THEME:-ocean})" \
       "config"    "Show current configuration" \
       "quit"      "Quit")" || return 0
@@ -264,6 +265,64 @@ main_menu() {
         ;;
       doctor)
         run "Doctor" "$SCRIPTS/doctor.sh"
+        ;;
+      mount)
+        while true; do
+          cur_path="$(resolve_mount_path)"
+          auto_name="$(mount_name_auto)"
+          auto_base="$(mount_base_auto)"
+          choice="$(menu "VM filesystem mount" \\
+            "Mounts the VM root FS on the host via sshfs (host-initiated; VM gets no host access). Empty = automatic." 18 \\
+            "toggle"   "Toggle mount on/off (currently: $([[ ${MOUNT_ENABLED:-1} == 1 ]] && echo on || echo off))" \\
+            "name"     "Mount name (currently: ${MOUNT_NAME:-<auto: $auto_name>})" \\
+            "base"     "Mount base dir (currently: ${MOUNT_BASE:-<auto: $auto_base>})" \\
+            "mount"    "Mount now" \\
+            "unmount"  "Unmount now" \\
+            "status"   "Show mount status" \\
+            "back"     "Back")" || break
+          case "$choice" in
+            toggle)
+              if [[ "${MOUNT_ENABLED:-1}" == 1 ]]; then
+                set_user_conf_key MOUNT_ENABLED 0
+                MOUNT_ENABLED=0
+                vm_unmount || true
+                ok "mount disabled"
+              else
+                set_user_conf_key MOUNT_ENABLED 1
+                MOUNT_ENABLED=1
+                ok "mount enabled"
+              fi
+              pause
+              ;;
+            name)
+              new="$(input "Mount name" "Name of the mountpoint directory. Leave empty for auto ($auto_name)." "${MOUNT_NAME:-}")" || continue
+              set_user_conf_key MOUNT_NAME "$new"
+              MOUNT_NAME="$new"
+              ok "mount name set to '${new:-<auto>}'"
+              pause
+              ;;
+            base)
+              new="$(input "Mount base directory" "Parent directory for the mountpoint. Leave empty for auto ($auto_base)." "${MOUNT_BASE:-}")" || continue
+              set_user_conf_key MOUNT_BASE "$new"
+              MOUNT_BASE="$new"
+              ok "mount base set to '${new:-<auto>}'"
+              pause
+              ;;
+            mount)
+              run "Mount VM FS" "$SCRIPTS/vm-ctl.sh" mount
+              pause
+              ;;
+            unmount)
+              run "Unmount VM FS" "$SCRIPTS/vm-ctl.sh" unmount
+              pause
+              ;;
+            status)
+              run "Mount status" "$SCRIPTS/vm-ctl.sh" mount-status
+              pause
+              ;;
+            back) break ;;
+          esac
+        done
         ;;
       theme)
         choice="$(menu "Color theme" "Pick a menu color theme (saved to config/user.conf)" 15 \
