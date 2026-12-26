@@ -228,8 +228,14 @@ apparmor_blocks_run_media() {
   return 0
 }
 
+# Capture the real user's uid/gid at load time, before any libvirt/sg context
+# can change them. Used by vm_mount so files always appear owned by the user.
+export _VM_UID="$(id -u)"
+export _VM_GID="$(id -g)"
+export _VM_USER="${USER:-$(id -un)}"
+
 mount_base_auto() {
-  local user="${USER:-$(id -un)}"
+  local user="$_VM_USER"
   # /run/media/$user is the "natural" location but AppArmor blocks it on
   # Ubuntu/Debian by default (fusermount3 profile omits /run/media/**).
   # Only use it if it's writable AND AppArmor allows it.
@@ -274,7 +280,7 @@ vm_mount() {
   local path; path="$(resolve_mount_path)"
   local base_dir; base_dir="$(dirname "$path")"
   if [[ ! -w "$base_dir" ]]; then
-    sudo -n install -d -o "$(id -un)" -g "$(id -gn)" -m 0700 "$base_dir" 2>/dev/null || true
+    sudo -n install -d -o "$_VM_USER" -g "$_VM_USER" -m 0700 "$base_dir" 2>/dev/null || true
   fi
   mkdir -p "$base_dir"
   if mountpoint -q "$path" 2>/dev/null; then
@@ -292,8 +298,8 @@ vm_mount() {
     -o StrictHostKeyChecking=accept-new
     -o reconnect
     -o ServerAliveInterval=15
-    -o "uid=$(id -u)"
-    -o "gid=$(id -g)"
+    -o "uid=$_VM_UID"
+    -o "gid=$_VM_GID"
   )
   if [[ -n "$sftp" ]]; then
     opts+=(-o "sftp_server=/usr/bin/sudo -n $sftp")
