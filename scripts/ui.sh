@@ -276,8 +276,10 @@ main_menu() {
           toggle_label="Toggle mount on/off (currently: $mt_state)"
           name_label="Mount name (currently: ${MOUNT_NAME:-<auto: $auto_name>})"
           base_label="Mount base dir (currently: ${MOUNT_BASE:-<auto: $auto_base>})"
+          if [[ "${MOUNT_MAP_OWNER:-0}" == 1 ]]; then mo_state="map to user"; else mo_state="preserve guest"; fi
           choice="$(menu "VM filesystem mount" "Mounts the VM root FS on the host via sshfs. Empty = automatic." 18 \
             "toggle" "$toggle_label" \
+            "mapowner" "Ownership: $mo_state (toggle)" \
             "name" "$name_label" \
             "base" "$base_label" \
             "mount" "Mount now" \
@@ -295,6 +297,18 @@ main_menu() {
                 set_user_conf_key MOUNT_ENABLED 1
                 MOUNT_ENABLED=1
                 ok "mount enabled"
+              fi
+              pause
+              ;;
+            mapowner)
+              if [[ "${MOUNT_MAP_OWNER:-0}" == 1 ]]; then
+                set_user_conf_key MOUNT_MAP_OWNER 0
+                MOUNT_MAP_OWNER=0
+                ok "ownership: preserve guest (root files show as root)"
+              else
+                set_user_conf_key MOUNT_MAP_OWNER 1
+                MOUNT_MAP_OWNER=1
+                ok "ownership: map to user (all files appear as you)"
               fi
               pause
               ;;

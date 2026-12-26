@@ -10,7 +10,7 @@ CONFIG_KEYS=(
   VM_NETWORK VM_PAIR_PORT PAIR_HOSTNAME GUEST_SOURCE GUEST_DISTRO GUEST_CLOUD_URL
   GUEST_CLOUD_SHA256 GUEST_ISO GUEST_IMAGE GUEST_OS_VARIANT
   OPENCODE_VERSION OPENCODE_URL OPENCODE_SHA256 VM_STATE_DIR
-  FIREWALL_MODE HOST_BRIDGE UI_THEME MOUNT_ENABLED MOUNT_BASE MOUNT_NAME
+  FIREWALL_MODE HOST_BRIDGE UI_THEME MOUNT_ENABLED MOUNT_BASE MOUNT_NAME MOUNT_MAP_OWNER
 )
 
 repo_root() {
@@ -300,9 +300,14 @@ vm_mount() {
     -o StrictHostKeyChecking=accept-new
     -o reconnect
     -o ServerAliveInterval=15
-    -o "uid=$_VM_UID"
-    -o "gid=$_VM_GID"
   )
+  if [[ "${MOUNT_MAP_OWNER:-0}" == "1" ]]; then
+    # Map all files to the mounting user (accessible without root).
+    opts+=(-o "uid=$_VM_UID" -o "gid=$_VM_GID")
+  else
+    # Preserve guest ownership (root files show as root).
+    opts+=(-o "idmap=none")
+  fi
   if [[ -n "$sftp" ]]; then
     opts+=(-o "sftp_server=/usr/bin/sudo -n $sftp")
   fi
