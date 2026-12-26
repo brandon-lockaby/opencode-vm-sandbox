@@ -75,15 +75,15 @@ fi
 case "$id" in
   ubuntu|debian|pop|linuxmint)
     pkg_cmd=(sudo apt-get install -y)
-    pkgs=(qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst cloud-image-utils genisoimage osinfo-db util-linux-extra acl)
+    pkgs=(qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst cloud-image-utils genisoimage osinfo-db util-linux-extra acl python3-qrcode)
     ;;
   fedora|rhel|centos|rocky|alma)
     pkg_cmd=(sudo dnf install -y)
-    pkgs=(qemu-kvm libvirt-daemon-config-network libvirt-daemon-kvm virt-install genisoimage libosinfo util-linux acl)
+    pkgs=(qemu-kvm libvirt-daemon-config-network libvirt-daemon-kvm virt-install genisoimage libosinfo util-linux acl python3-qrcode)
     ;;
   arch|manjaro|endeavouros)
     pkg_cmd=(sudo pacman -S --needed --noconfirm)
-    pkgs=(qemu-base libvirt virt-install cdrtools libosinfo util-linux acl)
+    pkgs=(qemu-base libvirt virt-install cdrtools libosinfo util-linux acl python-qrcode)
     ;;
   *)
     die "unsupported distro '$id' for automatic package install; install QEMU/libvirt/virt-install manually"

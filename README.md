@@ -57,7 +57,7 @@ scripts/pair.sh                          # Ctrl+C closes the SSH tunnel
 # then choose your model/provider (e.g. OpenCode Go) in the Web UI.
 ```
 
-`pair.sh` forwards the guest's `127.0.0.1:49374` to a free localhost port on the host (default `49375`, avoiding collision with a host OpenCode service on `49374`), runs `opencode pair` inside the VM, and rewrites the printed link to that host port. **One tunnel serves any number of links** — requesting another pairing link reuses the existing live tunnel instead of spawning duplicates. A scannable terminal QR code is printed when `python3-qrcode` is installed (`--no-qr` to disable). `--keep` leaves the tunnel running in the background; `--lan` binds it to your host's LAN IP and prints a LAN link + QR for pairing the phone app (temporarily exposes the one-time link to your local network).
+`pair.sh` forwards the guest's `127.0.0.1:49374` to a free localhost port on the host (default `49375`, avoiding collision with a host OpenCode service on `49374`), runs `opencode pair` inside the VM, and rewrites the printed link to that host port. **One tunnel serves any number of links** — requesting another pairing link reuses the existing live tunnel instead of spawning duplicates. A scannable terminal QR code is printed when `python3-qrcode` is installed (included in bootstrap; optional — QR is skipped gracefully if absent, `--no-qr` to disable). `--keep` leaves the tunnel running in the background; `--lan` binds it to your host's LAN IP and prints a LAN link + QR for pairing the phone app (temporarily exposes the one-time link to your local network).
 
 ## Configuration
 
@@ -79,6 +79,7 @@ Key settings in `config/defaults.conf`:
 | `GUEST_IMAGE` | Existing disk image path or URL for `source=image` |
 | `OPENCODE_VERSION` / `OPENCODE_URL` / `OPENCODE_SHA256` | Pinned binary + verification hash |
 | `VM_PAIR_PORT` | Preferred local port for the pairing tunnel (default `49375`; auto-increments if busy) |
+| `PAIR_HOSTNAME` | Hostname in phone/LAN links (blank = `<hostname>.local` via mDNS, else LAN IP; e.g. `myhost.local`) |
 
 ### Manual ISO installs
 

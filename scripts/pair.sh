@@ -7,11 +7,15 @@ AUTO_START=1
 KEEP=0
 LAN=0
 PRINT_QR=1
-for arg in "$@"; do
+HOST_OVERRIDE=""
+while (($#)); do
+  arg="$1"; shift
   case "$arg" in
     --no-start) AUTO_START=0 ;;
     --keep) KEEP=1 ;;
     --lan) LAN=1 ;;
+    --host) HOST_OVERRIDE="${1:?--host requires a hostname}"; shift ;;
+    --host=*) HOST_OVERRIDE="${arg#*=}" ;;
     --no-qr) PRINT_QR=0 ;;
     -h|--help)
       cat <<'EOF'
@@ -23,8 +27,10 @@ Usage: pair.sh [--no-start] [--keep] [--lan] [--no-qr]
   Existing live tunnels are reused — one tunnel serves any number of links.
 
   --keep      leave the tunnel running in the background after returning
-  --lan       bind the tunnel to your host's LAN IP and generate a link/QR
+  --lan       bind the tunnel on all host interfaces and generate a link/QR
               scannable by your phone (exposes the temporary link to your LAN)
+  --host NAME hostname to use in LAN links/QR (default: PAIR_HOSTNAME, or
+              <hostname>.local via mDNS, falling back to the LAN IP)
   --no-start  do not auto-boot the VM
   --no-qr     do not print a QR code
 EOF
@@ -65,16 +71,25 @@ done
 [[ -n "$ip" ]] || die "could not determine guest IP (is qemu-guest-agent installed?)"
 ok "guest IP: $ip"
 
-LAN_IP=""
 if (( LAN )); then
+  LAN_ADDR=""
   if have ip; then
-    LAN_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')" || true
+    LAN_ADDR="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '/src/ {for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')" || true
   fi
-  [[ -n "$LAN_IP" ]] || LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')" || true
-  [[ -n "$LAN_IP" ]] || die "could not determine host LAN IP"
-  warn "LAN mode: the one-time pairing link (5 min) and QR code will be reachable from your local network"
-  DISPLAY_ADDR="$LAN_IP"
-  BIND_ADDR="$LAN_IP"
+  [[ -n "$LAN_ADDR" ]] || LAN_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')" || true
+  DISPLAY_ADDR="${HOST_OVERRIDE:-${PAIR_HOSTNAME:-}}"
+  if [[ -z "$DISPLAY_ADDR" ]]; then
+    mdns="$(hostname 2>/dev/null || true).local"
+    if getent ahostsv4 "$mdns" >/dev/null 2>&1; then
+      DISPLAY_ADDR="$mdns"
+    else
+      DISPLAY_ADDR="$LAN_ADDR"
+    fi
+  fi
+  [[ -n "$DISPLAY_ADDR" ]] || die "could not determine a LAN hostname/IP (use --host <name>)"
+  # Bind on all interfaces so mDNS names resolving to any host IP work
+  BIND_ADDR="0.0.0.0"
+  warn "LAN mode: the one-time pairing link (5 min) and QR code will be reachable at $DISPLAY_ADDR from your local network"
 else
   DISPLAY_ADDR="127.0.0.1"
   BIND_ADDR="127.0.0.1"
@@ -90,7 +105,7 @@ if [[ -f "$VM_PID_FILE" ]]; then
     forward="$(grep -oE -- '-L [^ ]+' <<< "$cmd" | awk '{print $2}' | head -1 || true)"
     if [[ "$cmd" == *"ssh -N"* && "$cmd" == *"$VM_USER@$ip"* && "$forward" == *":127.0.0.1:49374" ]]; then
       IFS=: read -r f_bind f_port _ _ <<< "$forward"
-      if (( ! LAN )) || [[ "$f_bind" == "$LAN_IP" ]]; then
+      if (( ! LAN )) || [[ "$f_bind" == "0.0.0.0" ]]; then
         TUNNEL_PID="$pid"
         TUNNEL_REUSED=1
         BIND_ADDR="$f_bind"
