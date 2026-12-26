@@ -31,7 +31,7 @@ Works today:
 ### Interactive UI (recommended)
 
 ```bash
-cd REDACTED_PATH
+cd /path/to/opencode-vm-sandbox
 ./opencode-vm.sh
 ```
 
