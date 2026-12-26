@@ -195,10 +195,12 @@ main_menu() {
           "A tunnel is a temporary SSH port-forward from your host's 127.0.0.1 to the VM's OpenCode Web UI. It must stay alive while you use the link. 'Foreground' keeps it tied to this window (Ctrl+C closes it); 'Background' keeps it alive after you return to the menu." 16 \
           "foreground" "Keep tunnel open in this window (Ctrl+C when done)" \
           "background" "Keep tunnel alive in background after returning to menu" \
+          "phone"      "Phone pairing: LAN link + QR code (scannable from phone)" \
           "stop-tunnel" "Stop the background tunnel")" || continue
         case "$choice" in
           foreground) run "Pair (tunnel in foreground)" "$SCRIPTS/pair.sh" ;;
           background) run "Pair (background tunnel)" "$SCRIPTS/pair.sh" --keep ;;
+          phone)      run "Pair phone (LAN + QR)" "$SCRIPTS/pair.sh" --keep --lan ;;
           stop-tunnel)
             load_config
             if [[ -f "$VM_PID_FILE" ]]; then

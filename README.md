@@ -57,7 +57,7 @@ scripts/pair.sh                          # Ctrl+C closes the SSH tunnel
 # then choose your model/provider (e.g. OpenCode Go) in the Web UI.
 ```
 
-`pair.sh` forwards the guest's `127.0.0.1:49374` to a free localhost port on the host (default `49375`, avoiding collision with a host OpenCode service on `49374`), runs `opencode pair` inside the VM, and rewrites the printed link to that host port. `--keep` leaves the tunnel running in the background.
+`pair.sh` forwards the guest's `127.0.0.1:49374` to a free localhost port on the host (default `49375`, avoiding collision with a host OpenCode service on `49374`), runs `opencode pair` inside the VM, and rewrites the printed link to that host port. **One tunnel serves any number of links** — requesting another pairing link reuses the existing live tunnel instead of spawning duplicates. A scannable terminal QR code is printed when `python3-qrcode` is installed (`--no-qr` to disable). `--keep` leaves the tunnel running in the background; `--lan` binds it to your host's LAN IP and prints a LAN link + QR for pairing the phone app (temporarily exposes the one-time link to your local network).
 
 ## Configuration
 
